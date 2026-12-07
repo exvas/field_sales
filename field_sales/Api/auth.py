@@ -526,7 +526,7 @@
 #                 payments.append({
 #                     "payment_entry": payment.name,
 #                     "posting_date": payment.posting_date,
-#                     "mode_of_payment": payment.mode_of_payment,
+#                     "mode_of_payment": payment.mode_of_payment or "",
 #                     "paid_amount": payment.paid_amount,
 #                     "allocated_amount": ref.allocated_amount,
 #                     "status": payment.status
@@ -2286,6 +2286,15 @@ def get_sales_invoice_list():
                 "item_code", "item_name", "qty", "rate", "amount", "description"
             ]
         )
+        # An opening invoice's line has no item code ("Opening Invoice Item").
+        # The app reads these as text and one null made it drop the whole
+        # list and show "No Invoices Found" -- every executive with a single
+        # opening invoice lost their Invoices tab. Send text, never null.
+        for item in items:
+            for field in ("item_code", "item_name", "description"):
+                item[field] = item.get(field) or ""
+            for field in ("qty", "rate", "amount"):
+                item[field] = item.get(field) or 0
 
         payment_refs = frappe.get_all(
             "Payment Entry Reference",
