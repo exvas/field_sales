@@ -7473,6 +7473,77 @@ def get_customer_dues():
         return response(str(e), None, False, 500)
 
 
+def _ledger_company(args):
+    return args.get("company") or frappe.db.get_single_value(
+        "Chundakadan Settings", "default_company"
+    ) or frappe.defaults.get_user_default("Company")
+
+
+@frappe.whitelist()
+def get_ledger_customers():
+    """The customers whose ledger the caller may open, with each one's
+    balance. A salesman gets their own; a view-all manager gets everybody,
+    and may pass sales_person to see one executive's. Optional: search."""
+    args = frappe.request.args
+    try:
+        from chundakadan.chundakadan.api import customer_ledger
+
+        sales_person = args.get("sales_person") or None
+        if not _caller_has_view_all_role():
+            sales_person = _resolve_caller_sales_person()
+            if not sales_person:
+                return response("No Sales Person linked", None, False, 404)
+
+        rows = customer_ledger.customers(
+            _ledger_company(args), sales_person=sales_person, search=args.get("search")
+        )
+        return response("ok", {
+            "customers": rows,
+            "total_balance": sum(flt(r.get("balance")) for r in rows),
+        }, True, 200)
+    except Exception as e:
+        return response(str(e), None, False, 500)
+
+
+@frappe.whitelist()
+def get_customer_ledger():
+    """One customer's ledger: opening balance, every voucher in the period
+    with a running balance, closing balance. Query params: customer
+    (required), from_date, to_date (default: the last three months).
+
+    A salesman may open only a customer of their own -- one they are on the
+    Sales Team of, or have billed. Anybody else's is refused, not emptied:
+    an empty ledger would read as "this customer owes nothing"."""
+    args = frappe.request.args
+    try:
+        from chundakadan.chundakadan.api import customer_ledger
+
+        customer = args.get("customer")
+        if not customer:
+            return response("Missing customer", None, False, 400)
+        if not frappe.db.exists("Customer", customer):
+            return response("No such customer", None, False, 404)
+
+        if not _caller_has_view_all_role():
+            own = _resolve_caller_sales_person()
+            if not own:
+                return response("No Sales Person linked", None, False, 404)
+            if not customer_ledger.owns(own, customer):
+                return response("This customer is not one of yours", None, False, 403)
+
+        data = customer_ledger.ledger(
+            customer,
+            _ledger_company(args),
+            from_date=args.get("from_date") or None,
+            to_date=args.get("to_date") or None,
+        )
+        return response("ok", data, True, 200)
+    except frappe.ValidationError as e:
+        return response(str(e), None, False, 400)
+    except Exception as e:
+        return response(str(e), None, False, 500)
+
+
 # ---------------------------------------------------------------------------
 # Grievances. The rules live in chundakadan.chundakadan.api.grievance; these
 # wrappers only shape the payload for the app.
